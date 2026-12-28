@@ -15,10 +15,13 @@ $$
 
 In particular, $C$ rounds to **0.4104**. The upper bound comes from simultaneous constraints on the phases and magnitudes of 64 Fourier coefficients. The lower endpoint uses two polynomials of degree seven and a constant piece. The [bounds tracker](https://github.com/teorth/optimizationproblems/blob/cd6dc4e0180b9adc892092a295fad7ea0419ba33/constants/1c.md) lists a much more precise lower construction and an upper bound of $0.4107533$.
 
+A [second note](local.md) gives a stronger strict lower bound from a one-atom construction. Its height $c_*$ is a strict local maximum among probability measures up to translation, with a polynomial-time algorithm for evaluating **that local value**. Two further checks give a 100-place lower endpoint. It remains open whether $C_{1c}=c_*$.
+
 There are two levels of verification here.
 
 * [Fourier.lean](Fourier.lean) proves the exact formulas below, the error bounds and their equivalence to the original sharp inequality. It also proves that infeasibility at a single Fourier truncation gives a strict upper bound.
 * [The numerical argument](certificates.md) and its checkers establish the displayed decimal bounds. These computations are outside Lean. The checkers validate the entire partition of the search space, including regions far from the lower construction.
+* [The local argument](local.md) includes an independent proof of its lower bound without the local theorem. It uses [integer checks](local_check.py) and a second [ball-arithmetic calculation](direct.py). This argument is also outside Lean.
 
 ## A formula in integers
 
@@ -60,6 +63,13 @@ python3 -I check.py certificate.tree
 ```
 
 The second command regenerates the certificate in a temporary directory, runs the checks and saves the stream to a new file. The third command verifies that stream again without the search. Omit `--keep certificate.tree` to discard the stream. `CXX` selects the compiler. See [certificates.md](certificates.md) for the independent Arb verifier and the format. No numerical library is trusted by the primary checker.
+
+For the high-precision lower bound and the finite estimates in the local argument run the first command below. The optional second command requires python-flint and uses a different rational spline for the lower bound alone.
+
+```sh
+python3 -I local_check.py
+python3 -I direct.py
+```
 
 For Lean, use the repository's [verification instructions](../../VERIFY.md) to prepare the pinned formal-conjectures checkout. From that checkout run
 
