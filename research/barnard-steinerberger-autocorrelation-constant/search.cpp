@@ -1,21 +1,27 @@
 // Floating point search only. Never use its exit code as a proof.
-// The B/W/S/L/E stream on stdout has to pass check.py.
+// The B/W/A/S/L/E stream on stdout has to pass check.py.
 // Build with -std=c++20 -DDEG=... -DGRID=... (or use run.py).
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 using namespace std;
 constexpr double pi = numbers::pi;
 double sq(double x) { return x * x; }
 
-constexpr int N = DEG, M = GRID, D = 3 * N + 4;
+constexpr int N = DEG, M = GRID;
+// For the larger subproblems use (5), which has two extra constraints.
+constexpr bool hull = (N >= 80);
+constexpr int D = 3 * N + 4 + 2 * hull;
 static_assert(N >= 24 && M > 2 * N && M % 2 == 0);
 
 template <int n> struct alignas(64) Vec {
@@ -69,15 +75,23 @@ struct Result {
 // feasible in the child. New columns are priced by the oracles below.
 // Coordinates 1..N and N+1..2N carry the two components of the moments,
 // 2N+1..3N carry their lengths. P and R enforce the two normalizations,
-// W selects the additional strip. Coordinate 0 is unused.
+// W selects the power strip. In (5), Z and Y constrain the second
+// and first magnitudes. Coordinate 0 is unused.
 struct Active {
-    static constexpr int P = 3 * N + 1, R = 3 * N + 2, W = 3 * N + 3;
+    static constexpr int P = 3 * N + 1, R = 3 * N + 2, W = 3 * N + 3, Z = 3 * N + 4, Y = 3 * N + 5;
     V Q[D], A[D]; // inverse rows, basis columns
     int j[D]{};   // angular index, 0 (grid), -1 (radial), -2 (artificial)
     double X[D]{}, w[D]{}, cost[D]{};
     bool valid = false;
     int updates = 0;
     void setup(double *rad) {
+        if constexpr (hull) {
+            for (int k : {Z, Y}) {
+                A[k][k] = Q[k][k] = 1;
+                cost[k] = 1;
+                j[k] = -2;
+            }
+        }
         A[W][W] = Q[W][W] = 1;
         cost[W] = 1;
         j[W] = -2;
@@ -162,6 +176,8 @@ struct Active {
                 x = Q[i][k] * b[k] + Q[i][k + N] * b[k + N] + Q[i][k + 2 * N];
             else if (k < 0) {
                 x = Q[i][R] + Q[i][W] * b[W];
+                if constexpr (hull)
+                    x += Q[i][Z] * b[Z] + Q[i][Y] * b[Y];
                 for (int l = 2 * N + 1; l <= 3 * N; l++)
                     x += Q[i][l] * b[l];
             } else {
@@ -171,7 +187,7 @@ struct Active {
             }
             w[i] = x;
             if (x > 1e-10)
-                z = min(z, (max(0., X[i]) + 2e-12) / x);
+                z = min(z, (max(0., X[i]) + 3e-12) / x);
         }
         int out = 0;
         for (int i = 1; i < D; i++)
@@ -230,9 +246,11 @@ struct Solver {
     Sector sector[N + 1];
     LL turn;
     void leaf(const Result &r) {
-        cout << "L " << llround(lastlambda * (1LL << 48));
+        cout << "L " << llround(lastlambda * (1LL << (hull ? 58 : 48)));
+        if constexpr (hull)
+            cout << " " << llround(lastzeta * (1LL << 50)) << " " << llround(lastnu * (1LL << 46));
         for (int i = 1; i <= 2 * N; i++)
-            cout << " " << llround(r.dual[i] * (1LL << 32));
+            cout << " " << llround(r.dual[i] * (1LL << (hull ? 42 : 32)));
         cout << "\n";
         leaves++;
     }
@@ -241,11 +259,11 @@ struct Solver {
     Arc A[N + 1];
     static constexpr double L = 2.79631;
     double c, t0, t1, relax = .70, penal = .2, expw = 2.4;
-    int iterations = 1100, limit = 100000;
+    int iterations = hull ? 1300 : 1100, limit = 130000;
     long long nodes = 0, leaves = 0, steps = 0, maxd = 0;
 
     static constexpr int anchor = 8;
-    static constexpr double margin_tol = 2e-8;
+    static constexpr double margin_tol = hull ? 4e-9 : 2e-8;
     void init() {
         R = 1 - 2 * c;
         for (int j = 0; j <= N; j++) {
@@ -283,7 +301,10 @@ struct Solver {
         A[1].set(pi / (2 * anchor), pi / (2 * anchor));
         A[anchor].set(0, 0);
         setup();
-        restrictW();
+        if constexpr (hull)
+            readMesh();
+        else
+            restrictW();
         turn = (1LL << 36) * anchor;
         double phase[N + 1];
         for (int j = 1; j <= N; j++)
@@ -307,11 +328,23 @@ struct Solver {
     Vec<K> g[N + 1], powerRow;
     void setup() {
         for (int k = 0; k < K; k++) {
-            g[2][k] = 1;
-            g[3][k] = 2 * F[1][k] / tap[1];
-            for (int j = 4; j <= N; j++)
-                g[j][k] = 2 * g[j - 2][k] - g[j - 4][k] + 2 * F[j - 2][k] / tap[j - 2];
-            powerRow[k] = g[indexW][k];
+            if constexpr (hull) {
+                g[1][k] = 1;
+                for (int j = 2; j <= N; j++)
+                    g[j][k] = 2 * g[j - 1][k] - g[j - 2][k] + 2 * F[j - 1][k] / tap[j - 1];
+            } else {
+                g[2][k] = 1;
+                g[3][k] = 2 * F[1][k] / tap[1];
+                for (int j = 4; j <= N; j++)
+                    g[j][k] = 2 * g[j - 2][k] - g[j - 4][k] + 2 * F[j - 2][k] / tap[j - 2];
+            }
+            if (indexW > 0)
+                powerRow[k] = g[indexW][k];
+            else {
+                for (int j = 10; j <= -indexW; j += 2)
+                    powerRow[k] += g[j][k];
+                powerRow[k] /= (-indexW - 8) / 2;
+            }
         }
     }
     template <int n> static int maxi(const Vec<n> &x) {
@@ -335,7 +368,7 @@ struct Solver {
             return (h + l) * a + b < 0 ? h : l;
         return clamp(-b / (2 * a), l, h);
     }
-    static constexpr int indexW = 24;
+    int indexW = 24;
     double wmin, wmax;
     mutable double lastlambda = 0;
     double lambdaPlus[N + 1], lambdaMinus[N + 1];
@@ -375,7 +408,95 @@ struct Solver {
         }
     }
 
-    static constexpr double rowScale = 5;
+    static constexpr double rowScale = hull ? 4 : 5, rowZ = 64, rowY = 135;
+    // In a type A block the Python program supplies the mesh and the
+    // affine inequalities used for each square root. They are checked
+    // independently. Cache only the extrema needed at a phase leaf.
+    string mesh;
+    static constexpr int J = K + 1;
+    Vec<J> plus[N + 1], minus[N + 1], zz, ww, yy;
+    mutable double lastzeta = 0, lastnu = 0;
+    void readMesh() {
+        istringstream in(mesh);
+        string a;
+        int idx, mix, marker;
+        long long start, stop, be, et;
+        in >> a >> idx >> start >> stop >> mix >> be >> et >> marker;
+        if (!in || a != "A" || idx != indexW || marker != 0 || start != llround(wmin * 1e9) ||
+            stop != llround(wmax * 1e9))
+            throw runtime_error("invalid mesh header");
+        double beta = be * 1e-6, eta = et * 1e-6;
+        double dmax = b[1] + R - sq(t0), dmin = max(0., b[1] + R - sq(t1));
+        double radius[N + 1] = {};
+        for (int j = 3; j <= N; j++) {
+            long long v;
+            if (!(in >> v) || v <= 0)
+                throw runtime_error("bad tangent");
+            radius[j] = v * 1e-9;
+        }
+        for (int k = 0; k < K; k++) {
+            double den = powerRow[k] + beta * g[2][k] + eta;
+            if (!(den > 0))
+                throw runtime_error("bad denominator");
+            yy[k] = (wmax + beta * H + eta * dmax) / den;
+            zz[k] = yy[k] * g[2][k];
+            ww[k] = yy[k] * powerRow[k];
+        }
+        for (int j = 3; j <= N; j++) {
+            int count;
+            if (!(in >> count) || count < 2 || count > 256)
+                throw runtime_error("mesh size");
+            vector<long long> grid(count), weights(5 * (count - 1));
+            for (auto &v : grid)
+                in >> v;
+            for (auto &v : weights)
+                in >> v;
+            if (!in)
+                throw runtime_error("truncated mesh");
+            for (int i = 0; i < J; i++) {
+                double x = yy[i], z = zz[i], w = ww[i], r = radius[j];
+                double y = b[j] + R - (i == K ? 0. : x * g[j][i]);
+                double tangent = (y + r * r) / (2 * r), floor = tangent;
+                double f[5] = {1 - w / wmax, (w - wmin) / wmax, 1 - z / H, 1 - x / dmax,
+                               (x - dmin) / dmax};
+                for (int k = 0; k < count - 1; k++) {
+                    double u = grid[k] * 1e-7, v = grid[k + 1] * 1e-7;
+                    double value = (y + u * v) / (u + v);
+                    for (int l = 0; l < 5; l++)
+                        value -= f[l] * weights[5 * k + l] * 1e-10;
+                    floor = min(floor, value);
+                }
+                plus[j][i] = floor * tap[j];
+                minus[j][i] = tangent * tap[j];
+            }
+        }
+    }
+    double affine(const double *m, double *rad, double lam, double &wcol, double ze, double &zcol,
+                  double nu, double &ycol) const {
+        Vec<J> v;
+        for (int j = 3; j <= N; j++)
+            v.axpy(m[j], m[j] < 0 ? minus[j] : plus[j]);
+        v.axpy(lam, ww);
+        v.axpy(ze, zz);
+        v.axpy(nu, yy);
+        int i = min_element(v.d, v.d + J) - v.d;
+        double h = minimizer(ze, m[2] * tap[2], 0, sqrt(H));
+        double t = minimizer(nu, m[1] * tap[1], t0, t1);
+        double w = lam >= 0 ? wmax : wmin;
+        lastlambda = lam;
+        lastzeta = ze;
+        lastnu = nu;
+        wcol = rowScale * (w - ww[i]);
+        zcol = rowZ * (zz[i] + h * h - H);
+        ycol = rowY * (yy[i] + t * t - b[1] - R);
+        rad[1] = t * tap[1];
+        rad[2] = h * tap[2];
+        for (int j = 3; j <= N; j++)
+            rad[j] = (m[j] < 0 ? minus[j] : plus[j])[i];
+        return v[i] + ze * (h * h - H) + m[2] * rad[2] + nu * (t * t - b[1] - R) + m[1] * rad[1] -
+               lam * w;
+    }
+
     // Radial support oracle. It returns both the lower bound and a
     // generating column. A chord bounds the square root from below,
     // and a tangent bounds it from above. After combining the moments,
@@ -446,7 +567,7 @@ struct Solver {
             steps++;
             double h;
             V d = act.dir(h);
-            if (h < 1e-11) {
+            if (h < 2e-10) {
                 break;
             }
             auto norm = sqrt(d.dot(d));
@@ -479,12 +600,20 @@ struct Solver {
             double peak = d.dot(p);
             double redP = d[Active::P] - peak;
             double lam = -rowScale * d[Active::W], wcol;
-            double redR = d[Active::R] + power(v, rad, lam, wcol);
+            double zcol = 0, ycol = 0;
+            auto bound = [&](const double *m, double *r, double &w, double &z, double &y) {
+                if constexpr (hull)
+                    return affine(m, r, lam, w, rowZ * d[Active::Z], z, rowY * d[Active::Y], y);
+                else
+                    return power(m, r, lam, w);
+            };
+            double redR = d[Active::R] + bound(v, rad, wcol, zcol, ycol);
             double best = min(worst, min(wp * redP, wr * redR));
             // Test an actual separating inequality before accepting the node.
             if (it % 4 == 0 || best > -1e-4) {
                 double dummy[1 + N], dum;
-                double gap = power(m, dummy, lam, dum) - peak;
+                double z, y;
+                double gap = bound(m, dummy, dum, z, y) - peak;
                 if (gap > bestgap) {
                     bestgap = gap;
                     old = d;
@@ -508,6 +637,10 @@ struct Solver {
                     w[2 * N + i] = -rad[i];
                 w[Active::R] = 1;
                 w[Active::W] = wcol;
+                if constexpr (hull) {
+                    w[Active::Z] = zcol;
+                    w[Active::Y] = ycol;
+                }
             } else {
                 w[j0] = x[j0];
                 w[j0 + N] = y[j0];
@@ -522,7 +655,7 @@ struct Solver {
                 continue;
             }
             refresh = false;
-            if (act.updates > 2200) {
+            if (act.updates > 1500) {
                 if (!act.invert())
                     break;
             }
@@ -596,7 +729,7 @@ struct Solver {
             auto v = u;
             v.active = make_shared<Active>(*u.active);
             if (v.active->invert()) {
-                auto h = solve(v, iterations * 6);
+                auto h = solve(v, iterations * ((dep > 105 || r.err > 1.e-5) ? 17 : 5));
                 if (h.margin > margin_tol) {
                     leaf(h);
                     return true;
@@ -624,7 +757,7 @@ struct Solver {
             u = v;
             j = choose(r, gap);
         }
-        if (j < 0 || gap < 1e-12 || dep >= 190)
+        if (j < 0 || gap < 1e-12 || dep >= 220)
             return false;
         Arc save = A[j];
         double a = save.a, d = save.d;
@@ -677,12 +810,16 @@ struct Solver {
         cout << "B " << N << " " << M << " " << anchor << " " << llround(c * 1000000000) << " "
              << llround(t0 * 1000000) << " " << llround(t1 * 1000000) << "\n";
         init();
-        cout << "W " << indexW << " " << llround(wmin * 1.e9) << " " << llround(wmax * 1.e9) << " "
-             << llround(relax * 1.e6);
-        for (int j = 3; j <= N; j++)
-            cout << " " << llround(lambdaPlus[j] * (1LL << 36)) << " "
-                 << llround(lambdaMinus[j] * (1LL << 36));
-        cout << "\n";
+        if constexpr (hull)
+            cout << mesh;
+        else {
+            cout << "W " << indexW << " " << llround(wmin * 1.e9) << " " << llround(wmax * 1.e9)
+                 << " " << llround(relax * 1.e6);
+            for (int j = 3; j <= N; j++)
+                cout << " " << llround(lambdaPlus[j] * (1LL << 36)) << " "
+                     << llround(lambdaMinus[j] * (1LL << 36));
+            cout << "\n";
+        }
         State u;
         u.z[1] = 1;
         bool ok = rec(u, 0);
@@ -695,8 +832,8 @@ struct Solver {
 };
 
 int main(int argc, char **argv) {
-    if (argc != 6 && argc != 7) {
-        cerr << "usage: search c tlo thi wlo whi [variant]\n";
+    if (argc != (hull ? 8 : 7)) {
+        cerr << "usage: search c tlo thi wlo whi variant [mesh]\n";
         return 2;
     }
     auto ptr = make_unique<Solver>();
@@ -706,7 +843,30 @@ int main(int argc, char **argv) {
     s.t1 = stod(argv[3]);
     s.wmin = stod(argv[4]);
     s.wmax = stod(argv[5]);
-    int variant = (argc == 7 ? stoi(argv[6]) : 0);
+    int variant = stoi(argv[6]);
+    if (s.c < .41041 && N >= 64)
+        s.indexW = -64;
+    if constexpr (hull) {
+        ifstream input(argv[7]);
+        if (!input)
+            throw runtime_error("cannot open mesh");
+        s.mesh = string(istreambuf_iterator<char>(input), {});
+        s.wref = .013;
+        s.wobble = .44;
+        if (s.t0 > .68 && s.wmin > .023) {
+            s.expw = 2.1;
+            s.penal = .19;
+            s.spl = .59;
+            s.wref = .015;
+            s.wobble = .42;
+        }
+    } else if (s.c < .41041) {
+        s.wref = .013;
+        if (s.t0 == .66 && s.wmin > .03)
+            s.relax = .65;
+        if (N == 64)
+            s.relax = s.wmin < .06 ? .66 : (s.wmin < .08 ? .63 : .62);
+    }
     if (variant == 1) {
         s.relax = .60;
         s.wobble = .39;

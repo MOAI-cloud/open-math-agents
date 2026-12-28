@@ -10,14 +10,14 @@ $$
 This note gives an exact convergent expression for $C$ and a separate, computer-assisted evaluation
 
 $$
-\boxed{0.4103781<C<0.410420}.
+\boxed{0.4103781<C<0.410400}.
 $$
 
-In particular, $C$ rounds to **0.4104**. The upper bound comes from simultaneous constraints on the phases and magnitudes of 64 Fourier coefficients. The lower endpoint uses two polynomials of degree seven and a constant piece. The [bounds tracker](https://github.com/teorth/optimizationproblems/blob/cd6dc4e0180b9adc892092a295fad7ea0419ba33/constants/1c.md) lists a much more precise lower construction and an upper bound of $0.4107533$.
+In particular, $C$ rounds to **0.4104**. The upper bound comes from simultaneous constraints on the phases and magnitudes of 96 Fourier coefficients. A faster 64-frequency run gives $C<0.410420$, enough for the same rounding. The lower endpoint uses two polynomials of degree seven and a constant piece. The [bounds tracker](https://github.com/teorth/optimizationproblems/blob/cd6dc4e0180b9adc892092a295fad7ea0419ba33/constants/1c.md) lists a much more precise lower construction and an upper bound of $0.4107533$.
 
 A [second note](local.md) gives a stronger strict lower bound from a one-atom construction. Its height $c_*$ is a strict local maximum among probability measures up to translation, with a polynomial-time algorithm for evaluating **that local value**. Two further checks give a 100-place lower endpoint. It remains open whether $C_{1c}=c_*$.
 
-There are two levels of verification here.
+The formal proof and the numerical arguments can be checked separately.
 
 * [Fourier.lean](Fourier.lean) proves the exact formulas below, the error bounds and their equivalence to the original sharp inequality. It also proves that infeasibility at a single Fourier truncation gives a strict upper bound.
 * [The numerical argument](certificates.md) and its checkers establish the displayed decimal bounds. These computations are outside Lean. The checkers validate the entire partition of the search space, including regions far from the lower construction.
@@ -54,15 +54,15 @@ A smaller error $5/(2k)$ holds for the continuous relaxation $A_p$ in which one 
 
 ## Reproducing the results
 
-The numerical calculation needs Python 3.10 or later and a C++20 compiler. The primary check uses Python's standard library. Run in this directory.
+The following commands use Python 3.10 or later and a C++20 compiler. The first run verifies the four-place rounding with the standard library. The second tightens the upper bound to $0.410400$ and uses NumPy and SciPy to find the separators. The third command replays that certificate using the Python standard library alone.
 
 ```sh
-python3 -I lower.py
-python3 -I run.py -j 4 --keep certificate.tree
-python3 -I check.py certificate.tree
+python3 -I run.py -j 4
+python3 -I run.py --tight -j 6 --keep tight.tree
+python3 -I check.py --tight -j 4 tight.tree
 ```
 
-The second command regenerates the certificate in a temporary directory, runs the checks and saves the stream to a new file. The third command verifies that stream again without the search. Omit `--keep certificate.tree` to discard the stream. `CXX` selects the compiler. See [certificates.md](certificates.md) for the independent Arb verifier and the format. No numerical library is trusted by the primary checker.
+Run these commands in this directory. Each `run.py` invocation checks the short lower witness, builds the search, writes the certificates to a temporary directory and runs the integer verifier. The optional `--keep` argument saves the checked stream to a new file. `CXX` selects the compiler. See [certificates.md](certificates.md) for reproduction times, the independent Arb verifier and the format.
 
 For the high-precision lower bound and the finite estimates in the local argument run the first command below. The optional second command requires python-flint and uses a different rational spline for the lower bound alone.
 

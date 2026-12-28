@@ -5,11 +5,15 @@ Requires python-flint. Does not call the primary verifier or floating search."""
 from flint import ctx, arb as A, arb_mat as Mat
 from functools import lru_cache, reduce
 from itertools import pairwise
-from sys import argv
 import lzma
 import time
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+from io import BytesIO
 
-ctx.prec = 100
+from functools import partial
+
+ctx.prec = 130
 ZERO = A(0)
 ONE = A(1)
 
@@ -38,7 +42,7 @@ def parabola(a, b, lo, h):
 
 
 @lru_cache(maxsize=10)
-def constants(n, m):
+def constants(n, m, single):
     r = m - n
     sine = [(A(j) / (r + 1)).sin_pi() for j in range(1, r + 1)]
     norm = sum(a * a for a in sine)
@@ -55,6 +59,13 @@ def constants(n, m):
     C = [
         [ang[(j * x) % m][1] / tau[j] for x in range(m // 2 + 1)] for j in range(n + 1)
     ]
+    if single:
+        h = [[ZERO] * (m // 2 + 1), [ONE] * (m // 2 + 1)]
+        diff = h[1]
+        for j in range(2, n + 1):
+            diff = [x + 2 * y for x, y in zip(diff, C[j - 1])]
+            h.append([a + b for a, b in zip(h[j - 1], diff)])
+        return tau, trig, Mat(h[2:])
     h = [[ZERO] * (m // 2 + 1), [ZERO] * (m // 2 + 1), C[0], [2 * t for t in C[1]]]
     for j in range(4, n + 1):
         h.append([2 * (a + b) - c for a, b, c in zip(C[j - 2], h[j - 2], h[j - 4])])
@@ -83,7 +94,7 @@ def on_arc(X, Y, lo, r, T):
 def check_block(stream, header):
     n, m, k, c, lo, hi = header
     require(3 <= k <= n and 5 <= n < m // 2 and m % 2 == 0 and 0 < c < 500000000)
-    tau, PM, RM = constants(n, m)
+
     w = 2 * A.pi() * 100000 / 279631
     base = [2 * A(c) / 10**9 * (j * w).sinc() for j in range(n + 1)]
     R = 1 - base[0]
@@ -97,12 +108,28 @@ def check_block(stream, header):
     u = tmax.min(A(hi) / 10**6)
     require(lo < u)
     band = next(stream).split()
-    require(band[0] == b"W" and len(band) == 5 + 2 * (n - 2))
+    hull = band[0] == b"A"
+    require(
+        (hull and len(band) == n + 6)
+        or (band[0] == b"W" and len(band) == 5 + 2 * (n - 2))
+    )
     q, lw, hw, wt, *choices = map(int, band[1:])
-    require(4 <= q <= n and q % 2 == 0 and 0 <= lw < hw and 0 <= wt <= 10**6)
+    require(
+        (4 <= q <= n or 10 <= -q <= n)
+        and q % 2 == 0
+        and 0 <= lw < hw
+        and 0 <= wt <= 10**6
+    )
     wlo = A(lw) / 10**9
     whi = A(hw) / 10**9
     weight = A(wt) / 10**6
+
+    tau, PM, RM = constants(n, m, hull)
+    freqs = [q] if q > 0 else list(range(10, -q + 1, 2))
+    peakw = D * sum(j * j // 4 for j in freqs) / len(freqs)
+    wgrid = [
+        sum(RM[v - 3 + hull, i] for v in freqs) / len(freqs) for i in range(m // 2 + 1)
+    ]
 
     def support(f, scale):
         return f * (whi if f >= 0 else wlo) + scale
@@ -110,13 +137,69 @@ def check_block(stream, header):
     def aux(j, sgn, c):
         mult = A(c) / (2**36)
         peak = max_ball(
-            [ZERO]
-            + [sgn * RM[j - 3, k] - mult * RM[q - 3, k] for k in range(m // 2 + 1)]
+            [ZERO] + [sgn * RM[j - 3, k] - mult * wgrid[k] for k in range(m // 2 + 1)]
         )
         return support(mult, D * peak)
 
+    if hull:
+        scale, shift, *radii = choices
+        require(scale >= 0 and shift >= 0)
+        beta = A(scale) / 10**6
+        g = A(shift) / 10**6
+        require(radii.pop(0) == 0)
+        dtop = R + base[1] - lo * lo
+        dlower = ZERO.max(R + base[1] - u * u)
+        require(dtop > 0)
+        poly = {}
+        for j in range(3, n + 1):
+            count, *row = map(int, next(stream).split())
+            require(2 <= count and len(row) == count + 5 * (count - 1))
+            points = [A(x) / 10**7 for x in row[:count]]
+            require(row[0] == 0 and points[-1] ** 2 >= base[j] + R)
+            poly[j] = []
+            slopes = iter(row[count:])
+            for a, b in pairwise(points):
+                require(a < b)
+                weights = [A(next(slopes)) / 10**10 for _ in range(5)]
+                require(min(weights) >= 0)
+                poly[j].append((a * b, 1 / (a + b), weights))
+        col = []
+        for i, W in enumerate([*wgrid, None]):
+            if W is None:
+                X = Z = Y = ZERO
+            else:
+                u2 = RM[0, i]
+                denom = W + beta * u2 + g
+                require(denom > 0)
+                X = (whi + beta * D + g * (R + base[1] - lo * lo)) / denom
+                Z = W * X
+                Y = X * u2
+            auxvals = [
+                ONE - Z / whi,
+                (Z - wlo) / whi,
+                ONE - Y / D,
+                ONE - X / dtop,
+                (X - dlower) / dtop,
+            ]
+            plus = []
+            minus = []
+            for j in range(3, n + 1):
+                y = base[j] + R
+                if W is not None:
+                    y -= X * RM[j - 2, i]
+                r = A(radii[j - 3]) / 10**9
+                require(r > 0)
+                value = (y / r + r) / 2
+                for ab, tau0, co in poly[j]:
+                    value = value.min(
+                        (y + ab) * tau0 - sum(s * g for s, g in zip(co, auxvals))
+                    )
+                plus.append(value)
+                minus.append((y / r + r) / 2)
+            col.append([*plus, *minus, Z, Y, X])
+        vertices = Mat(col).transpose()
     bounds = []
-    for j in range(3, n + 1):
+    for j in () if hull else range(3, n + 1):
         offset = base[j] + (-base[1] if j % 2 else R)
         lower = offset + (lo * lo if j % 2 else 0) - (j * j // 4) * D
         upper = (
@@ -144,6 +227,21 @@ def check_block(stream, header):
     def replay(batch):
         nonlocal least
         p = Mat([row[0] for row in batch]) * PM
+        if hull:
+            values = Mat([row[1] for row in batch]) * vertices
+            for row, peaks, rad in zip(batch, p.tolist(), values.tolist()):
+                _, _, zeta, mag2, correction = row
+                floor = -max_ball([-x for x in rad])
+                diff = (
+                    floor
+                    - zeta * D
+                    + parabola(zeta, mag2, ZERO, J)
+                    - correction
+                    - max_ball(peaks)
+                )
+                require(diff > 0)
+                least = diff if least is None else least.min(diff)
+            return
         q = Mat([row[1] for row in batch]) * RM
         for row, P, Q in zip(batch, p.tolist(), q.tolist()):
             _, _, x, y, scale, shift = row
@@ -173,11 +271,33 @@ def check_block(stream, header):
                 z[j] = (a, b)
                 todo.append(z)
             continue
-        require(line[0] == b"L" and len(line) == 2 * n + 2)
+        require(line[0] == b"L" and len(line) == 2 * n + 2 + 2 * hull)
         leaves += 1
         mult = A(int(line[1])) / (2**16)
-        v = list(map(int, line[2:]))
+        v = list(map(int, line[2 + 2 * hull :]))
         wgt = [on_arc(v[i], v[i + n], *arcs[i + 1], T) * tau[i + 1] for i in range(n)]
+        if hull:
+            zeta = A(int(line[2])) / 256
+            nu = A(int(line[3])) / 16
+            mags = wgt[2:]
+            factors = (
+                [f.max(ZERO) for f in mags]
+                + [f.min(ZERO) for f in mags]
+                + [mult, zeta, nu]
+            )
+            group.append(
+                (
+                    v,
+                    factors,
+                    zeta,
+                    wgt[1],
+                    support(mult, 0) + nu * (R + base[1]) - parabola(nu, wgt[0], lo, u),
+                )
+            )
+            if len(group) >= 32:
+                replay(group)
+                group = []
+            continue
         alpha = []
         const = ZERO
         for f, (b, L, U) in zip(wgt[2:], bounds):
@@ -193,7 +313,8 @@ def check_block(stream, header):
                     const += a * b + parabola(-a, f, L, U)
             alpha.append(a)
         # q even, so the change below leaves the sum on odd indices fixed.
-        alpha[q - 3] -= mult
+        for j in freqs:
+            alpha[j - 3] -= mult / len(freqs)
         const -= support(mult, 0)
         group.append((v, alpha, wgt[0], wgt[1], sum(alpha[::2]), const))
         if len(group) >= 64:
@@ -202,57 +323,109 @@ def check_block(stream, header):
     if group:
         replay(group)
     require(next(stream).strip() == b"E" and leaves > 0)
-    return tmin, tmax, leaves, least, q, lw, hw, D * (q * q // 4)
+    return tmin, tmax, leaves, least, q, lw, hw, peakw
 
 
-def main(files):
-    when = time.monotonic()
-    key = None
-    rects = []
-    count = 0
+def parse_files(files):
     for name in files:
         with (
             lzma.open(name, "rb") if name.endswith(".xz") else open(name, "rb")
         ) as stream:
-            for first in stream:
-                require(first.split()[0] == b"B")
-                h = tuple(map(int, first.split()[1:]))
-                n, m, k, c, lo, hi = h
-                a, b, leaves, lower, q, lw, hw, top = check_block(stream, h)
-                require(c == 410420000)
-                if key is None:
-                    key = c, q
-                require(key == (c, q))
-                rects.append((lo, hi, lw, hw))
-                count += leaves
-                print(
-                    lo,
-                    hi,
-                    lw,
-                    hw,
-                    leaves,
-                    "min",
-                    lower / 2**32,
-                    "s",
-                    round(time.monotonic() - when, 1),
-                    flush=True,
-                )
+            for head in stream:
+                require(head.split()[0] == b"B")
+                buf = BytesIO()
+                for row in stream:
+                    buf.write(row)
+                    if row.strip() == b"E":
+                        break
+                else:
+                    raise ValueError("unfinished block")
+                yield tuple(map(int, head.split()[1:])), buf.getvalue()
+
+
+def worker(job, *, target):
+    header, data = job
+    n, m, k, c, lo, hi = header
+    require(c == target and 0 <= lo < hi <= 10**6)
+    stream = BytesIO(data)
+    a, b, leaves, lower, q, lw, hw, cap = check_block(stream, header)
+    require(not stream.read())
+    # Check that every possible t, by the fifth harmonic alone or
+    # a higher one, lies in the same fixed interval for all blocks.
+    require(a * 10**6 >= 580000 and b * 10**6 <= 682000)
+    return (
+        lo,
+        hi,
+        lw,
+        hw,
+        q,
+        int((cap * 10**9).upper().ceil().unique_fmpz()),
+        leaves,
+        str(lower / 2**32),
+    )
+
+
+def combine(items, target):
+    when = time.monotonic()
+    count = 0
+    rects = []
+    for lo, hi, lw, hw, q, cap, leaves, gap in items:
+        rects.append((lo, hi, lw, hw, q, cap))
+        count += leaves
+        print(
+            lo,
+            hi,
+            lw,
+            hw,
+            leaves,
+            "min",
+            gap,
+            "s",
+            round(time.monotonic() - when, 1),
+            flush=True,
+        )
     require(count > 0)
-    # Check one vertical strip at a time, independently of the tree ordering.
-    levels = sorted({0} | {x for r in rects for x in r[2:]})
-    require(levels[-1] >= 10**9 * top)
-    for left, right in pairwise(levels):
-        if left >= 10**9 * top:
-            continue
-        pos = a * 10**6
-        for start, end in sorted(
-            (x, y) for x, y, z, t in rects if z <= left and t >= right
-        ):
-            if pos >= start:
-                pos = pos.max(A(end))
-        require(pos >= 10**6 * b)
-    print("PASS", c, "/ 10^9,", count, "independent Arb checks")
+    # For each choice of moment, compute all intervals with full vertical coverage.
+    full = []
+    for q in set(v for x, y, z, t, v, f in rects):
+        cuts = sorted(set(x for r in rects if r[4] == q for x in r[:2]))
+        top = max([r[5] for r in rects if r[4] == q])
+        for lo, hi in pairwise(cuts):
+            cap = 0
+            for lw, hw in sorted(
+                (z, t) for x, y, z, t, v, f in rects if x <= lo and hi <= y and v == q
+            ):
+                if lw <= cap:
+                    cap = max(hw, cap)
+            if cap >= top:
+                full.append((lo, hi))
+    pos = 682000
+    for start, end in sorted(full, reverse=True):
+        if pos <= end:
+            pos = min(pos, start)
+    require(pos <= 580000)
+    print("PASS", target, "/ 10^9,", count, "independent Arb checks")
 
 
 if __name__ == "__main__":
-    main(argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-j", "--jobs", type=int, default=1)
+    parser.add_argument(
+        "--tight",
+        action="store_true",
+        help="require the 0.410400 bound instead of 0.410420",
+    )
+    parser.add_argument("files", nargs="+")
+    opts = parser.parse_args()
+    height = 410400000 if opts.tight else 410420000
+    task = partial(worker, target=height)
+    report = partial(combine, target=height)
+    if opts.jobs == 1:
+        report(map(task, parse_files(opts.files)))
+    else:
+        with ProcessPoolExecutor(max_workers=opts.jobs) as executor:
+            report(
+                executor.map(
+                    task, sorted(parse_files(opts.files), key=lambda p: -len(p[1]))
+                )
+            )
