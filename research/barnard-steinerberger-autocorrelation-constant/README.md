@@ -15,12 +15,21 @@ $$
 
 In particular, $C$ rounds to **0.4104**. The upper bound comes from simultaneous constraints on the phases and magnitudes of 96 Fourier coefficients. A faster 64-frequency run gives $C<0.410420$, enough for the same rounding. The lower endpoint uses two polynomials of degree seven and a constant piece. The [bounds tracker](https://github.com/teorth/optimizationproblems/blob/cd6dc4e0180b9adc892092a295fad7ea0419ba33/constants/1c.md) lists a much more precise lower construction and an upper bound of $0.4107533$.
 
-A [second note](local.md) gives a stronger strict lower bound from a one-atom construction. Its height $c_*$ is a strict local maximum among probability measures up to translation, with a polynomial-time algorithm for evaluating **that local value**. Two further checks give a 100-place lower endpoint. It remains open whether $C_{1c}=c_*$.
+A [second note](local.md) gives a stronger strict lower bound from a one-atom construction. Its height $c_*$ is a strict local maximum among probability measures up to translation, with a polynomial-time algorithm for evaluating **that local value**. Two further checks give a 100-place lower endpoint. The local theorem alone leaves the identity $C_{1c}=c_*$ undecided.
 
-The formal proof and the numerical arguments can be checked separately.
+An independent calculation checks both sides of the following interval entirely in Lean, including the integer arithmetic.
+
+$$
+\boxed{0.410378195722515456<C<0.41075}.
+$$
+
+## Verification scope
 
 * [Fourier.lean](Fourier.lean) proves the exact formulas below, the error bounds and their equivalence to the original sharp inequality. It also proves that infeasibility at a single Fourier truncation gives a strict upper bound.
-* [The numerical argument](certificates.md) and its checkers establish the displayed decimal bounds. These computations are outside Lean. The checkers validate the entire partition of the search space, including regions far from the lower construction.
+* [Lower.lean](Lower.lean) proves $0.410378195722515456<C_{1c}$ using [a single spline](lower.md). The optional [Hundred.lean](Hundred.lean) proves the sharper strict lower endpoint with 100 decimal places. Both proofs include the numerical instances.
+* [Sectors.lean](Sectors.lean) and [Upper.lean](Upper.lean) prove $C_{1c}<0.41075$. [A proof using 20 frequencies](upper.md) explains the angular subdivision and the 711 polynomial squares.
+* [Bounds.lean](Bounds.lean) combines the two numerical proofs and relates them to both formulations of the problem. Its result applies directly to any least upper bound of the normalized attainable heights.
+* [The numerical argument](certificates.md) and its checkers establish the tighter upper bound $C<0.410395$ and the short lower witness. These computations are outside Lean. The checkers validate the entire partition of the search space, including regions far from the lower construction.
 * [The local argument](local.md) includes an independent proof of its lower bound without the local theorem. It uses [integer checks](local_check.py) and a second [ball-arithmetic calculation](direct.py). This argument is also outside Lean.
 
 ## A formula in integers
@@ -71,13 +80,27 @@ python3 -I local_check.py
 python3 -I direct.py
 ```
 
-For Lean, use the repository's [verification instructions](../../VERIFY.md) to prepare the pinned formal-conjectures checkout. From that checkout run
+For Lean, use the repository's [verification instructions](../../VERIFY.md) to prepare the pinned formal-conjectures checkout. From that checkout set `src` to the absolute path of this directory and run
 
 ```sh
-lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false /absolute/path/to/Fourier.lean
+export PATH="$(lake env lean --print-prefix)/bin:$PATH"
+export LEAN_PATH="$src:$(lake env printenv LEAN_PATH)"
+cd "$src"
+lean -DautoImplicit=false -DrelaxedAutoImplicit=false -o Fourier.olean Fourier.lean
+lean -DautoImplicit=false -DrelaxedAutoImplicit=false -o Lower.olean Lower.lean
+lean -DautoImplicit=false -DrelaxedAutoImplicit=false -o Sectors.olean Sectors.lean
+lean -DautoImplicit=false -DrelaxedAutoImplicit=false -o Upper.olean Upper.lean
 ```
 
-The file imports only Mathlib. The version used here is [formal-conjectures at 9097e2f](https://github.com/google-deepmind/formal-conjectures/tree/9097e2f90e66d2f6244209cb1c07f7120d17ec53) with Lean 4.33.1. All results are in `BarnardSteinerberger`.
+`Fourier.lean` imports only Mathlib. `Lower.lean` and `Sectors.lean` import `Fourier`. `Upper.lean` imports `Sectors`. The version used here is [formal-conjectures at 9097e2f](https://github.com/google-deepmind/formal-conjectures/tree/9097e2f90e66d2f6244209cb1c07f7120d17ec53) with Lean 4.33.1. All results are in `BarnardSteinerberger`.
+
+To check the optional 100-place lower bound and combine it with the upper bound after building `Lower.olean` and `Upper.olean`, run the following commands separately. The large integer calculation benefits from a larger stack. On the reference machine the numerical step took about two minutes with a peak resident size of about 16 GiB including mapped imports.
+
+~~~sh
+ulimit -s 262144
+lean -s 262144 -DautoImplicit=false -DrelaxedAutoImplicit=false -o Hundred.olean Hundred.lean
+lean -DautoImplicit=false -DrelaxedAutoImplicit=false Bounds.lean
+~~~
 
 | Lean declaration | Mathematical content |
 | --- | --- |
@@ -87,6 +110,10 @@ The file imports only Mathlib. The version used here is [formal-conjectures at 9
 | `algebraic_main` | Absolutely convergent series of algebraic optimizations |
 | `repair`, `fast_main` | Localizing the weights and the bound for $A_p$ |
 | `best`, `rational`, `integer_main` | Finite integer maximization, rational terms and their convergence |
+| `Witness.one_atom`, `Witness.check_sound`, `Witness.lower_bound` | A measure criterion, a verified spline checker and its numerical lower bound |
+| `Witness.Packed.approve_sound`, `Witness.Packed.high_precision` | Verification of the larger spline and its strict 100-place lower bound |
+| `Sectors.exclusion_test`, `Sectors.upper_bound` | A verified upper-bound checker and its 20-frequency application |
+| `certified_bounds`, `bounds_of_lub`, `attainable_above` | Strict bounds on the sharp constant and existence of a normalized density above the lower endpoint |
 
 ## Proof
 
@@ -193,6 +220,6 @@ Finally take an optimizer $x$ for $A_p$, which exists by compactness, and put $b
 
 Research contribution from @MOAI-cloud using Codex (GPT-6). The question comes from [Barnard and Steinerberger](https://arxiv.org/abs/1903.08731). See also [Madrid and Ramos](https://arxiv.org/abs/2003.06962), [Kravitz on generalized difference sets](https://arxiv.org/abs/2004.06611) and [Georgiev, Gómez-Serrano, Tao and Wagner, §6.6](https://arxiv.org/abs/2511.02864).
 
-The separate [submission by @asieke](https://github.com/lefttosolve2/open-math-agents/pull/371875) also gives an effective series, using cyclic arrays. The argument here was developed separately. It uses two truncated moment matrices, exact quadrature and the block removal and repair argument. This research directory leaves the problem's formal statement and proof slots untouched.
+The merged [submission by @asieke](https://github.com/lefttosolve2/open-math-agents/pull/371875) also gives an effective series, using cyclic arrays. The argument here was developed separately. It uses two truncated moment matrices, exact quadrature and the block removal and repair argument. This research directory leaves the problem's formal statement and proof slots untouched.
 
 The numerical method uses the doubled circle studied by [Seelman](https://github.com/Aspect5/teorth-certificates/blob/d8a4994157dad6bcf79aab190815129fef6f3cca/c1c-double-period-note/double_period_c1c.pdf) and others, including the [certificate by Coleman](https://github.com/c1theo/c1c-barnard-steinerberger-certificate/tree/b999b05a34e2d0ba9988fd55ed20e4899881ff82). For the one-spike family see [SeanSagait](https://github.com/SeanSagait/c1c-autocorrelation-certificate) and the [high-precision construction by Yamaguchi](https://github.com/copull-ai/proofs/tree/48888a0d209e351c619f125962f9de94eb2481d4/certificates/autocorrelation). The short witness here is included to make the four-place evaluation self-contained. No optimality assumption about a spike, support, or shape enters the upper proof.
