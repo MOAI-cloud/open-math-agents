@@ -2,6 +2,8 @@
 """Regenerate the upper certificate locally, then check every inequality."""
 
 import argparse
+import platform
+import ctypes.util
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -50,10 +52,28 @@ TIGHT_STRIPS = [
     (36, 580, 612, [0, 140]),
 ]
 
+# Strong schedule. The last 13 W blocks only use phase splits. The
+# other 24 also allow splits of the individual radii.
+STRONG_STRIPS = [
+    (80, 680.4, 682, [29, 34, 39]),
+    (80, 679.6, 680.4, [24, 29, 34, 39]),
+    (88, 677, 680.4, [16, 20, 24]),
+    (96, 680.4, 682, [16, 20, 24]),
+    (88, 672, 682, [12, 16]),
+    (80, 677, 679.6, [24, 29, 34, 39]),
+    (80, 680.4, 682, [24, 29]),
+    (80, 672, 682, [39, 45, 50, 58, 67]),
+    (80, 672, 677, [16, 20, 24, 29, 34, 39]),
+    (80, 672, 682, [0, 12]),
+    (64, 672, 682, [67, 90, 390]),
+    *[row for row in TIGHT_STRIPS if row[0] < 64],
+]
+
 # beta, eta, tangent-radius shift and mesh penalty. Hints only.
 TUNING = {
     0: (6, 0.45, 0, 0.16),
     12: (7, 0.6, 0, 0.12),
+    16: (8, 0.65, 0.15, 0.15),
     17: (8, 0.6, 0.15, 0.15),
     20: (8, 0.85, 0.7, 0.16),
     24: (7, 0.8, 1, 0.12),
@@ -61,6 +81,8 @@ TUNING = {
     34: (9, 1, 1.8, 0.12),
     39: (9, 1, 2, 0.11),
     45: (9, 1, 1.9, 0.13),
+    50: (9, 1, 1.9, 0.13),
+    58: (9, 1, 1.9, 0.13),
 }
 UPPER_EDGE = {
     24: (7, 0.5, 2.8, 0.14),
@@ -81,15 +103,31 @@ def main():
     parser.add_argument(
         "--arb", action="store_true", help="also run the optional python-flint checker"
     )
-    parser.add_argument(
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument(
+        "--strong",
+        action="store_true",
+        help="target 0.410395 with 96 frequencies, requires NumPy, SciPy and FFTW3",
+    )
+    target.add_argument(
         "--tight",
         action="store_true",
         help="target 0.410400 with 96 frequencies, requires NumPy and SciPy",
     )
     args = parser.parse_args()
-    height = "0.410400" if args.tight else "0.410420"
+    height = "0.410395" if args.strong else "0.410400" if args.tight else "0.410420"
+    strips = STRONG_STRIPS if args.strong else TIGHT_STRIPS if args.tight else STRIPS
+    if args.strong:
+        # Locate the versioned shared object on GNU/Linux even when
+        # only the FFTW runtime is installed.
+        fftw = "-lfftw3"
+        if sys.platform.startswith("linux"):
+            library = ctypes.util.find_library("fftw3")
+            if library and "/" not in library:
+                fftw = "-l:" + library
+
     grids = GRIDS.copy()
-    if args.tight:
+    if args.tight or args.strong:
         grids.update({80: 1792, 88: 2304, 96: 2432})
     if args.jobs < 1:
         parser.error("need at least one worker")
@@ -105,7 +143,18 @@ def main():
         folder = Path(tmp)
 
         def compile_one(n):
+            dual = args.strong and n >= 80
             opt = ["-O3", "-ffp-contract=off"]
+            if dual:
+                opt = [
+                    "-O3",
+                    "-ffast-math",
+                    "-fno-finite-math-only",
+                    "-fno-math-errno",
+                    "-funroll-loops",
+                ]
+                if args.native and platform.machine() == "x86_64":
+                    opt += ["-mprefer-vector-width=512"]
             if args.native:
                 opt += ["-march=native"]
             subprocess.run(
@@ -115,7 +164,8 @@ def main():
                     *opt,
                     f"-DDEG={n}",
                     f"-DGRID={grids[n]}",
-                    HERE / "search.cpp",
+                    HERE / ("dual.cpp" if dual else "search.cpp"),
+                    *([fftw] if dual else []),
                     "-o",
                     folder / f"search{n}",
                 ],
@@ -170,11 +220,7 @@ def main():
 
         # A failed search is inconclusive. The checker reads the entire stream
         # and verifies its domain coverage independently of this schedule.
-        blocks = [
-            (n, t, s, w, v)
-            for n, t, s, ws in (TIGHT_STRIPS if args.tight else STRIPS)
-            for w, v in zip(ws, ws[1:])
-        ]
+        blocks = [(n, t, s, w, v) for n, t, s, ws in strips for w, v in zip(ws, ws[1:])]
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             list(pool.map(compile_one, sorted(grids, reverse=True)))
             outputs = list(pool.map(search, blocks))
@@ -186,7 +232,13 @@ def main():
                     HERE / checker,
                     "-j",
                     str(args.jobs),
-                    *(["--tight"] if args.tight else []),
+                    *(
+                        ["--strong"]
+                        if args.strong
+                        else ["--tight"]
+                        if args.tight
+                        else []
+                    ),
                     *outputs,
                 ],
                 check=True,

@@ -3,10 +3,10 @@
 The exact formulas and the connection with the original inequality are in the [main note](README.md). Here we prove
 
 $$
-\frac{4103781}{10^7}<C_{1c}<\frac{410400}{10^6}.
+\frac{4103781}{10^7}<C_{1c}<\frac{410395}{10^6}.
 $$
 
-The upper calculation rules out a solution of a **single** Fourier test, $U(279631/100000,96)$, at the stated height. Different parts of the certificate may use fewer frequencies, since restricting a positive semidefinite matrix to a principal block preserves positivity. A smaller calculation at $c=0.410420$ with 64 frequencies uses the same argument through (4). Both bounds are outside Lean.
+The upper calculation rules out a solution of a **single** Fourier test, $U(279631/100000,96)$, at the stated height. Different parts of the certificate may use fewer frequencies, since restricting a positive semidefinite matrix to a principal block preserves positivity. Two smaller calculations give $C_{1c}<0.410400$ using (5) and $C_{1c}<0.410420$ with only 64 frequencies using (4). Both bounds are outside Lean.
 
 ## Lower bound
 
@@ -40,7 +40,7 @@ To pass to an $L^1$ function, divide the measure by $P$ and convolve with a nonn
 
 ### The two measures
 
-Use angular coordinates modulo $2\pi$. Let $c=0.410400$ (or $0.410420$ for the shorter run), $L=279631/100000$, $\xi=2\pi/L$, $b_j=2c\operatorname{sinc}(j\xi)$, $R=1-2c$ and $H=R+b_2$. Here $H$ is a scalar unrelated to the lower witness.
+Use angular coordinates modulo $2\pi$. Let $c=0.410395$ (or $0.410400$ or $0.410420$ for the shorter runs), $L=279631/100000$, $\xi=2\pi/L$, $b_j=2c\operatorname{sinc}(j\xi)$, $R=1-2c$ and $H=R+b_2$. Here $H$ is a scalar unrelated to the lower witness.
 
 By the two moment tests, feasibility would give a probability measure $\mu$ and a nonnegative measure $\rho$ of mass $R$ with
 
@@ -209,15 +209,56 @@ $$
 
 Indeed, the first minimum is bounded by the expectation of the same expression. Substitute the four expectation identities and use $\lambda W\le J(\lambda)$. This gives a lower bound for $\sum_j m_j r_j$, as required by (2).
 
-The stronger schedule contains 14 blocks of type `W` and 19 of type `A`. The shorter schedule uses 21 blocks of type `W`. Every leaf proves the strict reverse of (4) or (5). The two verifiers also check all subdivisions and both scalar coordinates. Compactness of the finite-dimensional feasible set therefore gives $C_{1c}\le U(L,96)<0.410400$ in the first case and $C_{1c}\le U(L,64)<0.410420$ in the second.
+### Splitting a few magnitudes
+
+The tightest calculation also allows splits of the individual radii $r_j$ for $j\ge3$. At the root each radius lies in $[0,1]$. At a leaf let $[e_j,f_j]$ be the remaining interval. Write $U_j(r)=(r^2+a_j^2)/(2a_j)$ and choose any $d_j\le0$, $b'_j\in\mathbb R$. Define
+
+$$
+\Gamma_j=\min_{e_j\le r\le f_j}\big((m_j+d_j)r+b'_j U_j(r)\big).
+$$
+
+For the true magnitudes we have $\mathbb E U_{ji}=U_j(r_j)$ exactly. Since $\mathbb E L_{ji}\le r_j$ and $d_j\le0$, we get
+
+$$
+m_jr_j\ge\Gamma_j-d_j\mathbb E L_{ji}-b'_j\mathbb E U_{ji}.
+$$
+
+Apply this in (2) and use the same expectation identities as in (5). The resulting necessary inequality is
+
+$$
+\begin{aligned}
+ P(d)\ \ge{}&
+ \sum_{j=3}^N \Gamma_j
+ +\min_i\left(\lambda W_i+\zeta Z_i+\nu X_i-
+      \sum_{j=3}^N(d_jL_{ji}+b'_jU_{ji})\right)\\
+ &-J(\lambda)-\zeta H-\nu B_1
+ +\min_{0\le h\le\sqrt H}(\zeta h^2+m_2h)
+ +\min_{t_0\le t\le t_1}(\nu t^2+m_1t).
+\end{aligned}
+\tag{6}
+$$
+
+The $d_j$ in (6) are extra scalar multipliers, independent of the separating vector $d$ in (2). For $m_j\ge0$ one may set $d_j=-m_j$ and $b'_j=0$ to recover its old contribution. For $m_j<0$ take $d_j=0$ and $b'_j=-m_j$. Then $\Gamma_j\ge0$, with a strict improvement if $a_j$ is outside the interval. This also explains why using $\mathbb E U_{ji}$ as a known quadratic can help even before a split.
+
+The three proof schedules are as follows.
+
+| Option | Target | Frequencies | Blocks of type W | Blocks of type A | Inequalities |
+| --- | ---: | ---: | ---: | ---: | --- |
+| default | 0.410420 | 64 | 21 | 0 | (4) |
+| `--tight` | 0.410400 | 96 | 14 | 19 | (4), (5) |
+| `--strong` | 0.410395 | 96 | 13 | 24 | (4), (6) |
+
+Every leaf proves the strict reverse of its necessary inequality. Both verifiers also check all subdivisions and both scalar coordinates. Compactness of the finite-dimensional feasible set therefore gives $C_{1c}\le U(L,96)<0.410395$. The default calculation alone gives $C_{1c}\le U(L,64)<0.410420$.
 
 ## Computation and audit
 
 [search.cpp](search.cpp) looks for separating vectors in floating point. Its revised simplex method considers columns for the angular arcs, the probability simplex in (2) and the radial bounds in (4) or (5). A gap between a weighted mean of radii and the magnitude of the corresponding vector mean suggests a phase to split. The angles from a lower construction guide the subdivisions.
 
-For (5), [mesh.py](mesh.py) estimates good choices for the tangents by sampling the first polynomial in [data7.json](data7.json). It solves small linear programs on a **subset** of the nodes to choose nonnegative multipliers. It minimizes a weighted sum of the losses $U_{ji}-L_{ji}$ plus a multiple of their maximum. Each loss is the maximum of zero and finitely many affine functions of the multipliers. Both verifiers check the resulting integers on **every** node. Neither the sampled profile nor the linear program needs to be accurate for validity.
+[dual.cpp](dual.cpp) searches for leaves of type `D` using a revised dual simplex algorithm. With the four normalization rows fixed, the inverse basis need only store the current active faces and basic weights. When a child adds constraints, the parent dual solution is still feasible in exact arithmetic. The algorithm uses FFTW for the probability grid and scans the power grid directly. Perturbed costs break ties in the search. Each proposed leaf is scored again with the original objective, then verified separately after rounding.
 
-[run.py](run.py) builds the search for five choices of $N,M$ in the shorter calculation and eight in the stronger one. It verifies all generated trees with [check.py](check.py). The numbers of columns and leaves can vary with the compiler and processor. A failed search is inconclusive. A successful reproduction requires a full `PASS` for the chosen threshold, including the final coverage check.
+For (5) and (6), [mesh.py](mesh.py) estimates good choices for the tangents by sampling the first polynomial in [data7.json](data7.json). It solves small linear programs on a **subset** of the nodes to choose nonnegative multipliers. It minimizes a weighted sum of the losses $U_{ji}-L_{ji}$ plus a multiple of their maximum. Each loss is the maximum of zero and finitely many affine functions of the multipliers. Both verifiers check the resulting integers on **every** node. Neither the sampled profile nor the linear program needs to be accurate for validity.
+
+[run.py](run.py) builds the search for five choices of $N,M$ in the shorter calculation and eight in each of the others. It verifies all generated trees with [check.py](check.py). The numbers of columns and leaves can vary with the compiler and processor. A failed search is inconclusive. A successful reproduction requires a full `PASS` for the chosen threshold, including the final coverage check.
 
 | Line | Interpretation |
 | --- | --- |
@@ -227,35 +268,38 @@ For (5), [mesh.py](mesh.py) estimates good choices for the tangents by sampling 
 | Mesh for each $j=3,\ldots,N$ in type A | A count $k$, then $k$ radii in units $10^{-7}$, then the $5(k-1)$ weights in units $10^{-10}$ in interval order. |
 | `S j x0 ... xr` | Subdivide phase $j$ at the listed endpoints in units of $1/(a2^{36})$ turns. Children occur in order, depth first. For a full circle the starting point is arbitrary. Otherwise the endpoints must agree exactly with the parent. |
 | `L lambda ...` | For (4), give $\lambda$ in units $2^{-48}$ and $d$ in units $2^{-32}$. For (5), give $\lambda,\zeta,\nu$ in units $2^{-58},2^{-50},2^{-46}$ and $d$ in units $2^{-42}$. In both cases $d$ lists the $N$ cosine coefficients followed by the $N$ sine coefficients. |
+| `R j r0 ... rk` | Split radius $j$ in units $10^{-9}$. This is allowed for $3\le j\le N$ in type A. The endpoints must agree with the parent. |
+| `D lambda ...` | Same first line as an `L` leaf for (5), followed by a line giving the pairs $d_j/s_j,b'_j/s_j$ in units $2^{-42}$ for $j=3,\dots,N$. |
 | `E` | End a fully traversed block. |
 
 The power index -64 denotes the average described above. The primary checker uses integer arithmetic throughout the comparisons. It brackets $\pi$ by Machin's identity with alternating series bounds and uses a degree-48 Taylor expansion after quadrant reduction. With internal scale $B=10^{32}$, argument reduction costs less than $2/B$. Rounding each term down in the recurrence costs less than $1/B$ per step, with cumulative propagation at most $e^2/B$ per step. The analytic remainder is bounded by $2^{49}/49!$. Together these are below $10^{-20}$. Conversion to the output scale $10^{20}$ thus needs at most two units of enclosure. For the minimum of a sinusoid it checks the endpoints and the antipodal direction to the coefficient vector whenever the arc could contain it.
 
-To compute many grid dot products at once the checker packs one column into one integer with 192 bits per grid point. A bias of $2^{191}$ per slot and an explicit absolute-sum check prevent carries or borrows in the final representation. Missing interval widths are added in the direction that increases the upper bound. The two scalar quadratics are minimized at endpoints or at a stationary point. A gap of zero fails.
+To compute many grid dot products at once the checker packs one column into one integer with 192 bits per grid point. A bias of $2^{191}$ per slot and an explicit absolute-sum check prevent carries or borrows in the final representation. Missing interval widths are added in the direction that increases the upper bound. Every scalar quadratic is minimized at an endpoint or a stationary point. For (6) the checker converts both multipliers of a pair by using the lower endpoint of its positive taper interval. This is valid because the multipliers are free except for the sign of the first. The Arb verifier uses the actual taper. A gap of zero fails.
 
 [arb_check.py](arb_check.py) is an optional second implementation using Arb ball arithmetic via `python-flint`. It computes the taper by direct sine products, uses the recurrence for $p_j$, rotates each arc onto its bisector and walks the partition with an explicit stack. It independently reconstructs the $t$ intervals fully covered for each power. The integer verifier uses a fixed grid of integer slots, while the Arb calculation evaluates its own enclosures of the trigonometric polynomials.
 
 ### Running the verification
 
-From this directory, the first two commands below generate and check the short and strong certificates, respectively. Both check [lower.py](lower.py) first. Use a new filename for `--keep`, or omit this option to discard the stream. The short search needs only Python 3.10 or later and a C++20 compiler. Install NumPy and SciPy for the stronger search. The third command rechecks the stronger stream using only the Python standard library.
+Run from this directory. The first three commands generate and check the three schedules. Each checks [lower.py](lower.py) first. Use a new filename for `--keep`, or omit it to discard the stream. The short search needs only Python 3.10 or later and a C++20 compiler. The others also use NumPy and SciPy. The last search links to double-precision FFTW3. The last command below replays its output using only the Python standard library.
 
 ```sh
 python3 -I run.py -j 4 --keep quick.tree
 python3 -I run.py --tight -j 6 --keep tight.tree
-python3 -I check.py --tight -j 4 tight.tree
+python3 -I run.py --strong -j 6 --keep strong.tree
+python3 -I check.py --strong -j 4 strong.tree
 ```
 
-For the optional second check install `python-flint` and add `--arb` to `run.py`, or run the first command below. Both verifiers can also read XZ-compressed streams with extension `.xz`. The second command tests that both implementations reject nine damaged inputs, including zero separators, missing domains and invalid radius meshes.
+For the optional second check install `python-flint` and add `--arb` to `run.py`, or run the first command below. Both verifiers can also read XZ-compressed streams with extension `.xz`. The second command checks that both implementations reject 15 damaged inputs, including zero separators, missing domains, invalid meshes and missing radius subintervals.
 
 ```sh
-python3 -I arb_check.py --tight -j 4 tight.tree
-python3 -I mutations.py --tight tight.tree
+python3 -I arb_check.py --strong -j 4 strong.tree
+python3 -I mutations.py --strong strong.tree
 ```
 
-For the smaller certificate omit `--tight` everywhere and use `quick.tree`. The six tests that apply to type `W` run in this case.
+Use `--tight` and `tight.tree` for the intermediate bound. For the shorter certificate omit the schedule flag and use `quick.tree`. The corresponding runs test nine and six mutations, respectively. All searches can take `--native` to enable CPU-specific instructions.
 
 ### Size of the checks
 
-On a Ryzen 9 7950X3D a short run with four workers took about 194 seconds including compilation, search and both verifiers. It used 59,867 leaves. One 96-frequency proof had 200,797 leaves and took approximately 248 seconds for the integer check with four workers and 366 seconds for the Arb check with five workers, after generation. The strong search takes much longer than checking its output. The uncompressed proof streams require about 45 MB and 300 MB respectively. They can be regenerated locally from the code here.
+On a Ryzen 9 7950X3D a short run with four workers took about 194 seconds including compilation, search and both verifiers. It used 59,867 leaves. One proof at $0.410400$ had 200,797 leaves and took approximately 248 seconds for the integer check with four workers and 366 seconds for the Arb check with five workers, after generation. One run at $0.410395$ used 284,874 leaves. An end-to-end rerun with six workers and `--native` used 285,228 leaves and took approximately 28 minutes, including both checks. The uncompressed streams for the three bounds required approximately 45, 300 and 593 MB respectively. They can be regenerated locally from the code here.
 
 The lower construction uses the one-spike family studied by [SeanSagait](https://github.com/SeanSagait/c1c-autocorrelation-certificate) and [Yamaguchi](https://github.com/copull-ai/proofs/tree/48888a0d209e351c619f125962f9de94eb2481d4/certificates/autocorrelation). The upper argument uses the doubled period as in work by [Seelman](https://github.com/Aspect5/teorth-certificates/tree/d8a4994157dad6bcf79aab190815129fef6f3cca/c1c-double-period-note) and [Coleman](https://github.com/c1theo/c1c-barnard-steinerberger-certificate/tree/b999b05a34e2d0ba9988fd55ed20e4899881ff82).

@@ -219,6 +219,8 @@ def check_block(stream, header):
     root = [(0, T)] * (n + 1)
     root[1] = (0, T // (2 * k))
     root[k] = (0, 0)
+    # Store angle intervals and modulus intervals on the same depth-first stack.
+    root.extend([(0, 10**9)] * (n - 2))
     todo = [root]
     leaves = 0
     least = None
@@ -240,6 +242,7 @@ def check_block(stream, header):
                     - max_ball(peaks)
                 )
                 require(diff > 0)
+                diff /= 2**10  # Hull vectors have ten more scaling bits.
                 least = diff if least is None else least.min(diff)
             return
         q = Mat([row[1] for row in batch]) * RM
@@ -260,6 +263,16 @@ def check_block(stream, header):
     while todo:
         arcs = todo.pop()
         line = next(stream).split()
+        if line[0] == b"R":
+            j, *x = map(int, line[1:])
+            require(hull and 3 <= j <= n and len(x) in (3, 4))
+            require((x[0], x[-1]) == arcs[n + j - 2])
+            for L, U in reversed(list(pairwise(x))):
+                require(L < U)
+                child = arcs.copy()
+                child[n + j - 2] = (L, U)
+                todo.append(child)
+            continue
         if line[0] == b"S":
             j, *cuts = map(int, line[1:])
             require(1 <= j <= n and len(cuts) in (3, 4))
@@ -271,7 +284,10 @@ def check_block(stream, header):
                 z[j] = (a, b)
                 todo.append(z)
             continue
-        require(line[0] == b"L" and len(line) == 2 * n + 2 + 2 * hull)
+        require(
+            (line[0] == b"L" or (line[0] == b"D" and hull))
+            and len(line) == 2 * n + 2 + 2 * hull
+        )
         leaves += 1
         mult = A(int(line[1])) / (2**16)
         v = list(map(int, line[2 + 2 * hull :]))
@@ -280,18 +296,39 @@ def check_block(stream, header):
             zeta = A(int(line[2])) / 256
             nu = A(int(line[3])) / 16
             mags = wgt[2:]
-            factors = (
-                [f.max(ZERO) for f in mags]
-                + [f.min(ZERO) for f in mags]
-                + [mult, zeta, nu]
-            )
+            gain = ZERO
+            if line[0] == b"D":
+                coef = list(map(int, next(stream).split()))
+                require(len(coef) == 2 * (n - 2))
+                lin = []
+                quad = []
+                for j, y in enumerate(mags, 3):
+                    v1, v2 = coef[2 * j - 6 : 2 * j - 4]
+                    require(v1 <= 0)
+                    d = -v1 * tau[j]
+                    z = -v2 * tau[j]
+                    lin.append(d)
+                    quad.append(z)
+                    lo_j, hi_j = (A(y0) / 10**9 for y0 in arcs[n + j - 2])
+                    a_j = A(radii[j - 3]) / 10**9
+                    gain += parabola(-z / (2 * a_j), y - d, lo_j, hi_j) - z * a_j / 2
+                factors = lin + quad + [mult, zeta, nu]
+            else:
+                factors = (
+                    [f.max(ZERO) for f in mags]
+                    + [f.min(ZERO) for f in mags]
+                    + [mult, zeta, nu]
+                )
             group.append(
                 (
                     v,
                     factors,
                     zeta,
                     wgt[1],
-                    support(mult, 0) + nu * (R + base[1]) - parabola(nu, wgt[0], lo, u),
+                    support(mult, 0)
+                    + nu * (R + base[1])
+                    - parabola(nu, wgt[0], lo, u)
+                    - gain,
                 )
             )
             if len(group) >= 32:
@@ -410,14 +447,18 @@ def combine(items, target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-j", "--jobs", type=int, default=1)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--strong", action="store_true", help="require the 0.410395 bound"
+    )
+    mode.add_argument(
         "--tight",
         action="store_true",
         help="require the 0.410400 bound instead of 0.410420",
     )
     parser.add_argument("files", nargs="+")
     opts = parser.parse_args()
-    height = 410400000 if opts.tight else 410420000
+    height = 410395000 if opts.strong else 410400000 if opts.tight else 410420000
     task = partial(worker, target=height)
     report = partial(combine, target=height)
     if opts.jobs == 1:

@@ -10,7 +10,7 @@ $$
 This note gives an exact convergent expression for $C$ and a separate, computer-assisted evaluation
 
 $$
-\boxed{0.4103781<C<0.410400}.
+\boxed{0.4103781<C<0.410395}.
 $$
 
 In particular, $C$ rounds to **0.4104**. The upper bound comes from simultaneous constraints on the phases and magnitudes of 96 Fourier coefficients. A faster 64-frequency run gives $C<0.410420$, enough for the same rounding. The lower endpoint uses two polynomials of degree seven and a constant piece. The [bounds tracker](https://github.com/teorth/optimizationproblems/blob/cd6dc4e0180b9adc892092a295fad7ea0419ba33/constants/1c.md) lists a much more precise lower construction and an upper bound of $0.4107533$.
@@ -54,12 +54,12 @@ A smaller error $5/(2k)$ holds for the continuous relaxation $A_p$ in which one 
 
 ## Reproducing the results
 
-The following commands use Python 3.10 or later and a C++20 compiler. The first run verifies the four-place rounding with the standard library. The second tightens the upper bound to $0.410400$ and uses NumPy and SciPy to find the separators. The third command replays that certificate using the Python standard library alone.
+The following commands use Python 3.10 or later and a C++20 compiler. The first run verifies the four-place rounding with the standard library. The second tightens the upper bound to $0.410395$ and uses NumPy, SciPy and the double-precision FFTW3 library to find the separators. The third command replays that certificate using the Python standard library alone.
 
 ```sh
 python3 -I run.py -j 4
-python3 -I run.py --tight -j 6 --keep tight.tree
-python3 -I check.py --tight -j 4 tight.tree
+python3 -I run.py --strong -j 6 --keep strong.tree
+python3 -I check.py --strong -j 4 strong.tree
 ```
 
 Run these commands in this directory. Each `run.py` invocation checks the short lower witness, builds the search, writes the certificates to a temporary directory and runs the integer verifier. The optional `--keep` argument saves the checked stream to a new file. `CXX` selects the compiler. See [certificates.md](certificates.md) for reproduction times, the independent Arb verifier and the format.

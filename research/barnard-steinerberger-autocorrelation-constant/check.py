@@ -256,7 +256,8 @@ class Block:
                 "bad scale parameters",
             )
             beta, eta = (x * (S // 10**6) for x in lm[:2])
-            radii = [0] * 3 + [r * (S // 10**9) for r in lm[2:]]
+            self.bounds = [(0, S)] * (n + 1)
+            self.rad = radii = [0] * 3 + [r * (S // 10**9) for r in lm[2:]]
             self.dh, self.dl = bh[1] + R, bl[1] + R
             dmax = self.dh - lo * lo // S
             check(dmax >= 0, "bad radius")
@@ -313,7 +314,7 @@ class Block:
                     a = bl[j] + R - ceil(x * h, S)
                     b = bh[j] + R - x * left // S
                     z = ceil(b * S + rad * rad, 2 * rad)
-                    f = (a * S + rad * rad) // (2 * rad)
+                    f = t0 = (a * S + rad * rad) // (2 * rad)
                     f1, f2, f3, f4, f5 = discounts[len(pos)]
                     for uv, den, w1, w2, w3, w4, w5 in planes:
                         q = (a * S + uv) // den - ceil(
@@ -321,7 +322,7 @@ class Block:
                         )
                         f = min(f, q)
                     pos.append((f, f))
-                    neg.append((z, z))
+                    neg.append((t0, z))
                 plus.append(pos)
                 minus.append(neg)
             self.vertices = Grid(plus + minus + [ww, zz, [(x, x) for x in xs]])
@@ -361,7 +362,7 @@ class Block:
             U = isqrt(max(0, upper) * S) + 1
             self.params.append((j, p, q, L, U))
 
-    def verify_leaf(self, lam, v):
+    def verify_leaf(self, lam, v, weights=None):
         n = self.n
         if self.hull:
             ze = v.pop(0) * S // (1 << 8)
@@ -375,9 +376,25 @@ class Block:
             m.append(x * self.tt[j][int(x < 0)] // S)
         if self.hull:
             lam = lam * S // (1 << 16)
-            mm = m[3:]
-            v = [-max(0, x) for x in mm] + [-min(0, x) for x in mm] + [-lam, -ze, -nu]
-            bound = quad(ze, m[2], 0, self.hl) - self.vertices.upper(v)
+            gain = 0
+            if weights is None:
+                ll = [-max(0, x) for x in m[3:]]
+                uu = [-min(0, x) for x in m[3:]]
+            else:
+                check(len(weights) == 2 * (n - 2), "malformed power correction")
+                ll, uu = [], []
+                for j, a, b in zip(range(3, n + 1), weights[::2], weights[1::2]):
+                    check(a <= 0, "positive lower multiplier")
+                    z = self.rad[j]
+                    x = a * self.tt[j][0]
+                    y = b * self.tt[j][0]
+                    ll.append(x)
+                    uu.append(y)
+                    gain += quad(
+                        y * S // (2 * z), m[j] + x, *self.bounds[j]
+                    ) + y * z // (2 * S)
+            v = ll + uu + [-lam, -ze, -nu]
+            bound = gain + quad(ze, m[2], 0, self.hl) - self.vertices.upper(v)
             bound -= ceil(ze * (self.H if ze >= 0 else self.Hlow), S)
             bound += quad(nu, m[1], self.t0, self.t1) - ceil(
                 nu * (self.dh if nu >= 0 else self.dl), S
@@ -421,6 +438,25 @@ class Block:
     def walk(self, f, depth=0):
         check(depth <= 400, "depth limit")
         a = next(f).split()
+        if a[0] == b"R":
+            check(self.hull and len(a) in (5, 6), "bad power split")
+            j, *p = map(int, a[1:])
+            check(3 <= j <= self.n, "bad power index")
+            pts = [x * (S // 10**9) for x in p]
+            lo, h = self.bounds[j]
+            check(pts[0] == lo and pts[-1] == h, "power gap")
+            for x, y in zip(pts, pts[1:]):
+                check(x < y, "bad power subinterval")
+                self.bounds[j] = (x, y)
+                self.walk(f, depth + 1)
+            self.bounds[j] = (lo, h)
+            return
+        if a[0] == b"D":
+            check(self.hull, "invalid type D leaf")
+            self.verify_leaf(
+                int(a[1]), list(map(int, a[2:])), list(map(int, next(f).split()))
+            )
+            return
         if a[0] == b"L":
             self.verify_leaf(int(a[1]), list(map(int, a[2:])))
             return
@@ -508,14 +544,18 @@ def verify(results, target):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("-j", "--jobs", type=int, default=1)
-    cli.add_argument(
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--strong", action="store_true", help="require the 0.410395 bound"
+    )
+    mode.add_argument(
         "--tight",
         action="store_true",
         help="require the 0.410400 bound instead of 0.410420",
     )
     cli.add_argument("files", nargs="+")
     args = cli.parse_args()
-    height = 410400000 if args.tight else 410420000
+    height = 410395000 if args.strong else 410400000 if args.tight else 410420000
     task = partial(replay, target=height)
     report = partial(verify, target=height)
     if args.jobs == 1:

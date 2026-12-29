@@ -41,12 +41,12 @@ def select(path, tight):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--tight", action="store_true", help="use the 0.410400 schedule"
-    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--strong", action="store_true", help="use the 0.410395 schedule")
+    mode.add_argument("--tight", action="store_true", help="use the 0.410400 schedule")
     parser.add_argument("stream", type=Path)
     args = parser.parse_args()
-    blocks = select(args.stream, args.tight)
+    blocks = select(args.stream, args.strong or args.tight)
 
     def test(lines, kind, expect, arb_expect="comparison failed"):
         with tempfile.TemporaryDirectory() as tmp:
@@ -54,7 +54,9 @@ def main():
             path.write_bytes(b"\n".join(lines))
             for checker in ("check.py", "arb_check.py"):
                 cmd = [sys.executable, "-I", HERE / checker]
-                if args.tight:
+                if args.strong:
+                    cmd.append("--strong")
+                elif args.tight:
                     cmd.append("--tight")
                 result = subprocess.run([*cmd, path], capture_output=True, timeout=120)
                 required = expect if checker == "check.py" else arb_expect
@@ -83,13 +85,47 @@ def main():
         edit(w, 0, 4, int(w[0].split()[4]) - 1), "a changed target", "unexpected target"
     )
     test([], "empty input", "empty proof")
-    if args.tight:
+    if args.tight or args.strong:
         block = blocks[b"A"]
         first = block[2].split()
         count = int(first[0])
         test(edit(block, 2, count + 1, -1), "a negative multiplier", "bad power mesh")
         test(edit(block, 2, count, 1), "a short radius mesh", "bad power mesh")
         test(edit(block, 2, 2, int(first[1])), "a repeated radius", "bad grid")
+    if args.strong:
+        n = int(block[0].split()[1])
+
+        def insert(row):
+            return block[:n] + [row] + block[n:]
+
+        test(
+            insert(b"R 3 0 500000000 999999999"),
+            "an incomplete interval of radii",
+            "power gap",
+        )
+        test(
+            insert(b"R 3 0 0 1000000000"),
+            "a repeated split point",
+            "bad power subinterval",
+        )
+        test(
+            insert(b"R 1 0 100 1000000000"),
+            "a radius split at the first mode",
+            "bad power index",
+        )
+        i = next(i for i, line in enumerate(block) if line.startswith(b"D "))
+        test(
+            edit(block, i + 1, 0, 1),
+            "a positive lower multiplier",
+            "positive lower multiplier",
+        )
+        test(
+            block[: i + 1] + [b"0"] + block[i + 2 :],
+            "incomplete radial weights",
+            "malformed power correction",
+        )
+        bad = [b"D " + b" ".join([b"0"] * (2 * n + 3)), b" ".join([b"0"] * (2 * n - 4))]
+        test(block[:i] + bad + block[i + 2 :], "a zero two-line separator", "leaf 1")
     print("All mutation tests passed.")
 
 
